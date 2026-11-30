@@ -28,6 +28,16 @@ object BudgetNotifications {
                 show(context, id, title, body)
                 result.success(null)
             }
+            "scheduleExpenseReminders" -> {
+                val rawItems = (call.arguments as? Map<*, *>)?.get("reminders") as? List<*>
+                val items = rawItems?.filterIsInstance<Map<*, *>>() ?: emptyList()
+                ExpenseReminderScheduler.scheduleReminders(context, items)
+                result.success(null)
+            }
+            "cancelExpenseReminders" -> {
+                ExpenseReminderScheduler.cancelAll(context)
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

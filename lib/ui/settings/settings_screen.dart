@@ -274,6 +274,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         children: [
                           const Text('Notifications', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
                           const SizedBox(height: 12),
+                          _ToggleRow(label: 'Daily expense reminders', value: vm.settings.expenseRemindersEnabled, onChanged: (v) => vm.updateSettings(vm.settings..expenseRemindersEnabled = v)),
                           _ToggleRow(label: 'Budget warnings at 80%', value: vm.settings.budgetWarningsEnabled, onChanged: (v) => vm.updateSettings(vm.settings..budgetWarningsEnabled = v)),
                           _ToggleRow(label: 'Bill due reminders', value: vm.settings.billRemindersEnabled, onChanged: (v) => vm.updateSettings(vm.settings..billRemindersEnabled = v)),
                           _ToggleRow(label: 'Unusual spending alerts', value: vm.settings.unusualSpendingEnabled, onChanged: (v) => vm.updateSettings(vm.settings..unusualSpendingEnabled = v)),

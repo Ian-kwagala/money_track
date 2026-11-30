@@ -112,6 +112,7 @@ class CloudCodec {
           'weeklySummaryEnabled': s.weeklySummaryEnabled,
           'dailyBudget': s.dailyBudget,
           'monthlySpendingLimit': s.monthlySpendingLimit,
+          'expenseRemindersEnabled': s.expenseRemindersEnabled,
         };
       case HiveBoxes.users:
         final u = value as User;
@@ -275,7 +276,8 @@ class CloudCodec {
           ..unusualSpendingEnabled = m['unusualSpendingEnabled'] != false
           ..weeklySummaryEnabled = m['weeklySummaryEnabled'] == true
           ..dailyBudget = (m['dailyBudget'] as num?)?.toDouble()
-          ..monthlySpendingLimit = (m['monthlySpendingLimit'] as num?)?.toDouble();
+          ..monthlySpendingLimit = (m['monthlySpendingLimit'] as num?)?.toDouble()
+          ..expenseRemindersEnabled = m['expenseRemindersEnabled'] != false;
         return s;
       case HiveBoxes.users:
         return User(

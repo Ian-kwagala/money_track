@@ -75,6 +75,10 @@ class AppSettings extends HiveObject {
   @HiveField(15)
   double? monthlySpendingLimit;
 
+  /// Whether to send random peak-hour push reminders to record expenses.
+  @HiveField(16, defaultValue: true)
+  bool expenseRemindersEnabled;
+
   AppSettings({
     this.profileName = 'Ian',
     this.currencySymbol = 'UGX',
@@ -92,5 +96,6 @@ class AppSettings extends HiveObject {
     this.weeklySummaryEnabled = false,
     this.dailyBudget,
     this.monthlySpendingLimit,
+    this.expenseRemindersEnabled = true,
   });
 }

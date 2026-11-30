@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'data/money_repository.dart';
 import 'services/alerts_service.dart';
 import 'services/budget_notification_service.dart';
+import 'services/expense_reminder_service.dart';
 import 'services/capture/capture_service.dart';
 import 'services/capture/sms_bridge.dart';
 import 'services/cloud/announcement_service.dart';
@@ -54,6 +55,7 @@ Future<void> main() async {
   // assigned before onReady can run.
   late final CaptureService capture;
   late final BudgetNotificationService budgetNotifications;
+  late final ExpenseReminderService expenseReminders;
   late final TrackerViewModel viewModel;
   viewModel = TrackerViewModel(
     repo,
@@ -63,11 +65,13 @@ Future<void> main() async {
         sync.start(),
         capture.start(),
         budgetNotifications.start(),
+        expenseReminders.start(),
       ]);
     },
   );
   capture = CaptureService(vm: viewModel, bridge: SmsBridge.platform());
   budgetNotifications = BudgetNotificationService(vm: viewModel);
+  expenseReminders = ExpenseReminderService(vm: viewModel);
   // When sync writes data pulled from the cloud into Hive, rebuild the UI.
   sync.onRemoteChangesApplied = viewModel.refreshFromStorage;
 

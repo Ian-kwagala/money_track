@@ -33,13 +33,14 @@ class AppSettingsAdapter extends TypeAdapter<AppSettings> {
       weeklySummaryEnabled: fields[13] as bool,
       dailyBudget: fields[14] as double?,
       monthlySpendingLimit: fields[15] as double?,
+      expenseRemindersEnabled: fields[16] == null ? true : fields[16] as bool,
     );
   }
 
   @override
   void write(BinaryWriter writer, AppSettings obj) {
     writer
-      ..writeByte(16)
+      ..writeByte(17)
       ..writeByte(0)
       ..write(obj.profileName)
       ..writeByte(1)
@@ -71,7 +72,9 @@ class AppSettingsAdapter extends TypeAdapter<AppSettings> {
       ..writeByte(14)
       ..write(obj.dailyBudget)
       ..writeByte(15)
-      ..write(obj.monthlySpendingLimit);
+      ..write(obj.monthlySpendingLimit)
+      ..writeByte(16)
+      ..write(obj.expenseRemindersEnabled);
   }
 
   @override
