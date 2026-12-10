@@ -338,7 +338,9 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ActionButton(
-                  label: isTransfer ? 'Transfer' : 'Save',
+                  label: widget.edit != null
+                      ? 'Save changes'
+                      : (isTransfer ? 'Transfer' : 'Save'),
                   doneLabel: 'Saved',
                   icon: Icons.check,
                   onPressed: _save,
@@ -347,6 +349,33 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
                   },
                 ),
               ),
+              // Explicit delete button in edit mode so removing a transaction
+              // is easy to find alongside Save changes.
+              if (widget.edit != null) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('edit_delete_transaction_button'),
+                    onPressed: _delete,
+                    icon: const Icon(Icons.delete_outline, color: AppColors.danger),
+                    label: const Text(
+                      'Delete transaction',
+                      style: TextStyle(
+                        color: AppColors.danger,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      side: BorderSide(color: AppColors.danger.withValues(alpha: 0.4)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -410,10 +439,11 @@ class _AddTransactionScreenState extends State<AddTransactionScreen> {
         amount: amount,
         walletId: _walletId,
         toWalletId: isTransferLike ? _toWalletId : null,
-        categoryId: _categoryId ?? '',
+        categoryId: isTransferLike ? '' : (_categoryId ?? ''),
         note: _noteCtrl.text.trim(),
         dateTime: _dateTime,
         receiptPath: _receiptPath,
+        isRecurring: existing?.isRecurring,
         frequency: isTransferLike ? Frequency.once : _frequency,
       );
       if (existing != null) {

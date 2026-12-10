@@ -7,12 +7,14 @@ import '../home_shell.dart';
 import '../format/money_format.dart';
 import '../theme/app_theme.dart';
 import '../../services/cloud/sync_service.dart';
+import '../../services/transaction_organizer.dart';
 import '../../viewmodels/tracker_view_model.dart';
 import '../widgets/alerts_bell.dart';
 import '../widgets/announcement_banner.dart';
 import '../widgets/capture_review_banner.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/skeleton/skeleton_loading.dart';
+import '../widgets/transaction_filter_sheet.dart';
 import '../../models/bill.dart';
 import '../../models/transaction.dart';
 import '../../models/wallet.dart';
@@ -38,12 +40,28 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
-  String _searchQuery = '';
+  TransactionGroupBy _groupBy = TransactionGroupBy.day;
+  TransactionFilter _filter = const TransactionFilter();
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  /// Opens the filter bottom sheet so the user can filter recent transactions
+  /// by type, category, wallet, or amount range.
+  Future<void> _openFilterSheet(TrackerViewModel vm) async {
+    final updated = await showTransactionFilterSheet(
+      context: context,
+      initialFilter: _filter,
+      categories: vm.categories,
+      wallets: vm.wallets,
+      currencySymbol: vm.settings.currencySymbol,
+    );
+    if (updated != null && mounted) {
+      setState(() => _filter = updated);
+    }
   }
 
   /// Reads [SyncService] if mounted in the widget tree, returning null in
@@ -119,10 +137,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // opening balances).
     final displayBalance = vm.wallets.isNotEmpty ? totalBalance : netFromTransactions;
 
-    final isSearching = _searchQuery.trim().isNotEmpty;
-    final recent = isSearching
-        ? vm.searchTransactions(_searchQuery).take(10).toList()
-        : vm.transactions.take(4).toList();
+    // Filter and group recent transactions by Day, Week, or Month.
+    // Because TransactionOrganizer sorts newest-first, editing a transaction's
+    // date, amount, category, or wallet immediately places it in the right
+    // group and position.
+    final filteredTransactions = TransactionOrganizer.applyFilter(
+      transactions: vm.transactions,
+      filter: _filter,
+      categoryById: vm.categoryById,
+      walletById: vm.walletById,
+    );
+    final recentSlice = filteredTransactions
+        .take(_filter.hasAnyFilter ? 30 : 15)
+        .toList();
+    final recentGroups = TransactionOrganizer.groupTransactions(
+      transactions: recentSlice,
+      groupBy: _groupBy,
+      now: now,
+    );
 
     final monthlyLimit = vm.effectiveMonthlyLimit;
     final dailyTarget = vm.dailyTarget;
@@ -283,17 +315,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Recent transactions with search bar
+                  // Recent transactions grouped by Day / Week / Month with
+                  // search and multi-value filters.
                   _RecentSection(
-                    recent: recent,
+                    groups: recentGroups,
                     hasTransactions: vm.transactions.isNotEmpty,
+                    groupBy: _groupBy,
+                    onGroupByChanged: (g) => setState(() => _groupBy = g),
+                    filter: _filter,
+                    onFilterChanged: (f) => setState(() => _filter = f),
+                    onOpenFilters: () => _openFilterSheet(vm),
                     searchController: _searchCtrl,
-                    searchQuery: _searchQuery,
-                    onSearchChanged: (value) => setState(() => _searchQuery = value),
+                    onSearchChanged: (value) =>
+                        setState(() => _filter = _filter.copyWith(query: value)),
                     onClearSearch: () {
                       _searchCtrl.clear();
-                      setState(() => _searchQuery = '');
+                      setState(() => _filter = _filter.copyWith(query: ''));
                     },
+                    onClearAllFilters: () {
+                      _searchCtrl.clear();
+                      setState(() => _filter = const TransactionFilter());
+                    },
+                    symbol: symbol,
+                    vm: vm,
                     onAddTap: () => Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const AddTransactionScreen()),
@@ -792,31 +836,46 @@ class _TodaySpendCard extends StatelessWidget {
   }
 }
 
-/// Recent transactions section with an inline search bar filtering by title,
-/// category, or note.
+/// Recent transactions section grouped by Day, Week, or Month, with inline
+/// search and value filters (type, category, wallet, amount range).
 class _RecentSection extends StatelessWidget {
-  final List<TxRecord> recent;
+  final List<TransactionGroup> groups;
   final bool hasTransactions;
+  final TransactionGroupBy groupBy;
+  final ValueChanged<TransactionGroupBy> onGroupByChanged;
+  final TransactionFilter filter;
+  final ValueChanged<TransactionFilter> onFilterChanged;
+  final VoidCallback onOpenFilters;
   final TextEditingController searchController;
-  final String searchQuery;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onClearSearch;
+  final VoidCallback onClearAllFilters;
+  final String symbol;
+  final TrackerViewModel vm;
   final VoidCallback onAddTap;
 
   const _RecentSection({
-    required this.recent,
+    required this.groups,
     required this.hasTransactions,
+    required this.groupBy,
+    required this.onGroupByChanged,
+    required this.filter,
+    required this.onFilterChanged,
+    required this.onOpenFilters,
     required this.searchController,
-    required this.searchQuery,
     required this.onSearchChanged,
     required this.onClearSearch,
+    required this.onClearAllFilters,
+    required this.symbol,
+    required this.vm,
     required this.onAddTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final isSearching = searchQuery.trim().isNotEmpty;
+    final isSearching = filter.query.trim().isNotEmpty;
+    final activeFilterCount = filter.activeValueFilterCount;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -852,41 +911,173 @@ class _RecentSection extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (hasTransactions) ...[
-          TextField(
-            key: const Key('dashboard_search_bar'),
-            controller: searchController,
-            onChanged: onSearchChanged,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: 'Search by title, category, or note...',
-              hintStyle: TextStyle(fontSize: 12, color: c.mutedForeground),
-              prefixIcon: Icon(Icons.search, size: 18, color: c.mutedForeground),
-              suffixIcon: isSearching
-                  ? IconButton(
-                      key: const Key('dashboard_search_clear'),
-                      icon: Icon(Icons.close, size: 18, color: c.mutedForeground),
-                      tooltip: 'Clear search',
-                      onPressed: onClearSearch,
-                    )
-                  : null,
-              filled: true,
-              fillColor: c.card,
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppColors.radiusLg),
-                borderSide: BorderSide(color: c.border),
+          // Search bar + Filter button row
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('dashboard_search_bar'),
+                  controller: searchController,
+                  onChanged: onSearchChanged,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: 'Search by title, category, or note...',
+                    hintStyle: TextStyle(fontSize: 12, color: c.mutedForeground),
+                    prefixIcon: Icon(Icons.search, size: 18, color: c.mutedForeground),
+                    suffixIcon: isSearching
+                        ? IconButton(
+                            key: const Key('dashboard_search_clear'),
+                            icon: Icon(Icons.close, size: 18, color: c.mutedForeground),
+                            tooltip: 'Clear search',
+                            onPressed: onClearSearch,
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: c.card,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppColors.radiusLg),
+                      borderSide: BorderSide(color: c.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppColors.radiusLg),
+                      borderSide: BorderSide(color: c.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppColors.radiusLg),
+                      borderSide: BorderSide(color: c.primary, width: 1.5),
+                    ),
+                  ),
+                ),
               ),
-              enabledBorder: OutlineInputBorder(
+              const SizedBox(width: 8),
+              InkWell(
+                key: const Key('dashboard_filter_button'),
+                onTap: onOpenFilters,
                 borderRadius: BorderRadius.circular(AppColors.radiusLg),
-                borderSide: BorderSide(color: c.border),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: activeFilterCount > 0 ? c.primary : c.card,
+                    borderRadius: BorderRadius.circular(AppColors.radiusLg),
+                    border: Border.all(
+                      color: activeFilterCount > 0 ? c.primary : c.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.tune_rounded,
+                        size: 16,
+                        color: activeFilterCount > 0 ? Colors.white : c.textPrimary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        activeFilterCount > 0 ? 'Filter ($activeFilterCount)' : 'Filter',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: activeFilterCount > 0 ? Colors.white : c.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppColors.radiusLg),
-                borderSide: BorderSide(color: c.primary, width: 1.5),
-              ),
-            ),
+            ],
           ),
+          const SizedBox(height: 10),
+
+          // Day / Week / Month grouping pills
+          Row(
+            children: [
+              Text(
+                'Group by:',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: c.mutedForeground,
+                ),
+              ),
+              const SizedBox(width: 8),
+              for (final option in TransactionGroupBy.values) ...[
+                ChoiceChip(
+                  key: Key('dashboard_group_${option.name}'),
+                  label: Text(
+                    option.label,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                  selected: groupBy == option,
+                  onSelected: (_) => onGroupByChanged(option),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                const SizedBox(width: 6),
+              ],
+            ],
+          ),
+
+          // Active filter summary chips (each can be removed individually)
+          if (activeFilterCount > 0) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (filter.type != null)
+                  InputChip(
+                    label: Text(
+                      filter.type == TxType.expense
+                          ? 'Expenses'
+                          : filter.type == TxType.income
+                              ? 'Income'
+                              : 'Transfers',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    onDeleted: () => onFilterChanged(filter.copyWith(clearType: true)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                if (filter.categoryId != null)
+                  InputChip(
+                    label: Text(
+                      vm.categoryById(filter.categoryId!)?.name ?? 'Category',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    onDeleted: () => onFilterChanged(filter.copyWith(clearCategory: true)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                if (filter.walletId != null)
+                  InputChip(
+                    label: Text(
+                      vm.walletById(filter.walletId!).name,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    onDeleted: () => onFilterChanged(filter.copyWith(clearWallet: true)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                if (filter.minAmount != null)
+                  InputChip(
+                    label: Text(
+                      'Min ${MoneyFormat.compact(filter.minAmount!, symbol: symbol)}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    onDeleted: () => onFilterChanged(filter.copyWith(clearMinAmount: true)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                if (filter.maxAmount != null)
+                  InputChip(
+                    label: Text(
+                      'Max ${MoneyFormat.compact(filter.maxAmount!, symbol: symbol)}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    onDeleted: () => onFilterChanged(filter.copyWith(clearMaxAmount: true)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
         ],
         if (!hasTransactions)
@@ -895,7 +1086,7 @@ class _RecentSection extends StatelessWidget {
             title: 'No transactions yet',
             message: 'Tap + to add your first expense.',
           )
-        else if (recent.isEmpty && isSearching)
+        else if (groups.isEmpty && filter.hasAnyFilter)
           Card(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppColors.radiusXl)),
             child: Padding(
@@ -906,14 +1097,16 @@ class _RecentSection extends StatelessWidget {
                     Icon(Icons.search_off_rounded, size: 28, color: c.mutedForeground),
                     const SizedBox(height: 8),
                     Text(
-                      'No transactions matching "$searchQuery"',
+                      isSearching
+                          ? 'No transactions matching "${filter.query}"'
+                          : 'No transactions match your current filters',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: c.mutedForeground),
                     ),
                     const SizedBox(height: 8),
                     TextButton(
-                      onPressed: onClearSearch,
-                      child: const Text('Clear search'),
+                      onPressed: onClearAllFilters,
+                      child: const Text('Clear filters'),
                     ),
                   ],
                 ),
@@ -921,16 +1114,61 @@ class _RecentSection extends StatelessWidget {
             ),
           )
         else
-          Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppColors.radiusXl)),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              child: Column(
-                children: [
-                  for (final tx in recent) TransactionTile(tx: tx),
-                ],
-              ),
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final group in groups) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6, left: 2, right: 2),
+                  child: Row(
+                    children: [
+                      Text(
+                        group.label,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                          color: c.mutedForeground,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (group.totalExpense > 0)
+                        Text(
+                          '-${MoneyFormat.money(group.totalExpense, symbol: symbol)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: c.mutedForeground,
+                          ),
+                        ),
+                      if (group.totalIncome > 0) ...[
+                        if (group.totalExpense > 0) const SizedBox(width: 8),
+                        Text(
+                          '+${MoneyFormat.money(group.totalIncome, symbol: symbol)}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.income,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                Card(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppColors.radiusXl)),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    child: Column(
+                      children: [
+                        for (final tx in group.items) TransactionTile(tx: tx),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+            ],
           ),
       ],
     );

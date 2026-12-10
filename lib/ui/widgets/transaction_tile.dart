@@ -155,10 +155,89 @@ class TransactionTile extends StatelessWidget {
                 color: amountColor,
               ),
             ),
+            // Quick Edit / Delete menu for ordinary transactions so users can
+            // edit or remove an entry right from the list without guessing.
+            if (!tx.isOneSided)
+              PopupMenuButton<String>(
+                key: Key('tx_menu_${tx.id}'),
+                tooltip: 'Transaction actions',
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.more_vert,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+                onSelected: (action) async {
+                  if (action == 'edit') {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => AddTransactionScreen(edit: tx),
+                      ),
+                    );
+                  } else if (action == 'delete') {
+                    await _confirmAndDelete(context, vm);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Row(
+                      children: [
+                        Icon(Icons.edit_outlined, size: 18),
+                        SizedBox(width: 8),
+                        Text('Edit'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
+                        SizedBox(width: 8),
+                        Text('Delete', style: TextStyle(color: AppColors.danger)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
       ),
     );
+  }
+
+  /// Confirms before deleting [tx], updates wallet balances through [vm],
+  /// and notifies the user with a SnackBar.
+  Future<void> _confirmAndDelete(BuildContext context, TrackerViewModel vm) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete transaction?'),
+        content: const Text(
+          'This transaction will be removed and your wallet balance updated. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await vm.deleteTransaction(tx.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Transaction deleted')),
+      );
+    }
   }
 
   /// "goal", "debt" or null, from [TxRecord.linkId].
