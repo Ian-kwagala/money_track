@@ -19,13 +19,15 @@ enum CategoryPeriod {
   week('This week'),
   month('This month'),
   year('This year'),
-  all('All time');
+  all('All time'),
+  custom('Custom range');
 
   const CategoryPeriod(this.label);
   final String label;
 
   /// Inclusive start DateTime for filtering transactions up to [now].
-  DateTime? startFor(DateTime now) {
+  /// Returns null for [all] or [custom] (which uses an explicit [DateTimeRange]).
+  DateTime? startFor(DateTime now, {DateTimeRange? customRange}) {
     switch (this) {
       case CategoryPeriod.today:
         return DateTime(now.year, now.month, now.day);
@@ -38,8 +40,48 @@ enum CategoryPeriod {
         return DateTime(now.year, 1, 1);
       case CategoryPeriod.all:
         return null;
+      case CategoryPeriod.custom:
+        if (customRange == null) return null;
+        final s = customRange.start;
+        return DateTime(s.year, s.month, s.day);
     }
   }
+
+  /// Inclusive end DateTime for filtering transactions.
+  DateTime endFor(DateTime now, {DateTimeRange? customRange}) {
+    if (this == CategoryPeriod.custom && customRange != null) {
+      final e = customRange.end;
+      return DateTime(e.year, e.month, e.day, 23, 59, 59, 999);
+    }
+    return now;
+  }
+
+  /// Human-readable label, showing chosen dates when [customRange] is active.
+  String displayLabel({DateTimeRange? customRange}) {
+    if (this == CategoryPeriod.custom && customRange != null) {
+      return '${MoneyFormat.shortDay(customRange.start)} – ${MoneyFormat.shortDay(customRange.end)}';
+    }
+    return label;
+  }
+}
+
+/// Opens a clean date-range picker for Spend by Category / Category Details.
+Future<DateTimeRange?> pickCategoryDateRange(
+  BuildContext context,
+  DateTimeRange? initial,
+) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final fallback = DateTimeRange(
+    start: DateTime(now.year, now.month, 1),
+    end: today,
+  );
+  return showDateRangePicker(
+    context: context,
+    firstDate: DateTime(2020, 1, 1),
+    lastDate: today,
+    initialDateRange: initial ?? fallback,
+  );
 }
 
 /// Aggregated statistics and matching transactions for a single category
@@ -88,6 +130,7 @@ class SpendCategoryCard extends StatefulWidget {
   final int motionKey;
   final String emptyMessage;
   final CategoryPeriod period;
+  final DateTimeRange? customRange;
   final ValueChanged<CategoryPeriod> onPeriodChanged;
   final bool isIncomeMode;
 
@@ -99,6 +142,7 @@ class SpendCategoryCard extends StatefulWidget {
     required this.symbol,
     required this.motionKey,
     required this.period,
+    this.customRange,
     required this.onPeriodChanged,
     this.isIncomeMode = false,
     this.emptyMessage = 'No spending recorded in this period',
@@ -166,6 +210,7 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
       builder: (_) => _CategoryDetailsSheet(
         category: data.category,
         initialPeriod: widget.period,
+        initialCustomRange: widget.customRange,
         isIncomeMode: widget.isIncomeMode,
         symbol: widget.symbol,
       ),
@@ -257,14 +302,16 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        widget.period.label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
+                        Text(
+                          widget.period.displayLabel(
+                            customRange: widget.customRange,
+                          ),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
                         ),
-                      ),
                       const SizedBox(width: 4),
                       Transform.rotate(
                         angle: math.pi / 2,
@@ -920,12 +967,14 @@ class _CategoryExpandableRow extends StatelessWidget {
 class _CategoryDetailsSheet extends StatefulWidget {
   final Category category;
   final CategoryPeriod initialPeriod;
+  final DateTimeRange? initialCustomRange;
   final bool isIncomeMode;
   final String symbol;
 
   const _CategoryDetailsSheet({
     required this.category,
     required this.initialPeriod,
+    this.initialCustomRange,
     required this.isIncomeMode,
     required this.symbol,
   });
@@ -936,11 +985,27 @@ class _CategoryDetailsSheet extends StatefulWidget {
 
 class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
   late CategoryPeriod _period;
+  DateTimeRange? _customRange;
 
   @override
   void initState() {
     super.initState();
     _period = widget.initialPeriod;
+    _customRange = widget.initialCustomRange;
+  }
+
+  Future<void> _pickPeriod(CategoryPeriod per) async {
+    if (per == CategoryPeriod.custom) {
+      final picked = await pickCategoryDateRange(context, _customRange);
+      if (picked != null && mounted) {
+        setState(() {
+          _customRange = picked;
+          _period = CategoryPeriod.custom;
+        });
+      }
+      return;
+    }
+    setState(() => _period = per);
   }
 
   @override
@@ -948,7 +1013,8 @@ class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
     final vm = context.watch<TrackerViewModel>();
     final p = AnalyticsPalette.of(context);
     final now = DateTime.now();
-    final start = _period.startFor(now);
+    final start = _period.startFor(now, customRange: _customRange);
+    final end = _period.endFor(now, customRange: _customRange);
     final targetType = widget.isIncomeMode ? TxType.income : TxType.expense;
 
     // Collect transactions for this category and overall period total for share %.
@@ -957,7 +1023,7 @@ class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
     for (final tx in vm.transactions) {
       if (tx.type != targetType) continue;
       if (start != null && tx.dateTime.isBefore(start)) continue;
-      if (tx.dateTime.isAfter(now)) continue;
+      if (tx.dateTime.isAfter(end)) continue;
       overallPeriodTotal += tx.amount;
       if (tx.categoryId == widget.category.id) {
         catTxs.add(tx);
@@ -1064,7 +1130,7 @@ class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
                   children: [
                     for (final per in CategoryPeriod.values) ...[
                       GestureDetector(
-                        onTap: () => setState(() => _period = per),
+                        onTap: () => _pickPeriod(per),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -1082,7 +1148,10 @@ class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
                             ),
                           ),
                           child: Text(
-                            per.label,
+                            per == CategoryPeriod.custom &&
+                                    _period == CategoryPeriod.custom
+                                ? per.displayLabel(customRange: _customRange)
+                                : per.label,
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -1113,7 +1182,7 @@ class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Category summary · ${_period.label}',
+                      'Category summary · ${_period.displayLabel(customRange: _customRange)}',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,

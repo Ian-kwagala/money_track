@@ -51,6 +51,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   AnalyticsFilter _filter = AnalyticsFilter.all;
   WaveRange _waveRange = WaveRange.sixMonths;
   CategoryPeriod _categoryPeriod = CategoryPeriod.month;
+  DateTimeRange? _customCategoryRange;
   _TxHistorySpan _txSpan = _TxHistorySpan.month;
 
   /// Null until the user taps or drags on the wave chart to inspect a month/point.
@@ -87,6 +88,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
     });
   }
 
+  Future<void> _selectCategoryPeriod(CategoryPeriod per) async {
+    if (per == CategoryPeriod.custom) {
+      final picked = await pickCategoryDateRange(context, _customCategoryRange);
+      if (picked != null && mounted) {
+        setState(() {
+          _customCategoryRange = picked;
+          _categoryPeriod = CategoryPeriod.custom;
+        });
+      }
+      return;
+    }
+    setState(() => _categoryPeriod = per);
+  }
+
   @override
   Widget build(BuildContext context) {
     final vm = context.watch<TrackerViewModel>();
@@ -95,10 +110,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final isDark = vm.settings.darkMode;
     final now = DateTime.now();
 
-    // Yearly totals for initial load ("total money spent in a year").
-    final yearStart = DateTime(now.year, 1, 1);
-    final yearlyIncome = vm.incomeTotal(yearStart, now);
-    final yearlyExpense = vm.spentTotal(yearStart, now);
+    // Rolling 12-month totals for initial load ("total money spent in last 12 months").
+    final twelveMonthsStart = DateTime(now.year, now.month - 11, 1);
+    final yearlyIncome = vm.incomeTotal(twelveMonthsStart, now);
+    final yearlyExpense = vm.spentTotal(twelveMonthsStart, now);
 
     // Last 6 months cashflow (oldest first) for the Income vs Expense bar chart.
     final monthly6m = <MonthlyCashflow>[];
@@ -119,8 +134,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     // Series for the interactive wave graph (`Week`, `Month`, or `6 Months`).
     final waveSeries = _buildWaveSeries(vm, _waveRange, now, monthly6m);
 
-    // Summary cards default to the full year; once the user taps/drags a
-    // point on the wave chart, they show that point's month summary.
+    // Summary cards default to the last 12 months; once the user taps/drags
+    // a point on the wave chart, they update to that exact tapped point's summary.
     final hasSelection = _selectedWaveIndex != null &&
         _selectedWaveIndex! >= 0 &&
         _selectedWaveIndex! < waveSeries.length;
@@ -128,26 +143,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
     double cardIncome = yearlyIncome;
     double cardExpense = yearlyExpense;
-    String cardScopeLabel = 'In ${now.year}';
+    String cardScopeLabel = '12 months';
     String? incomeSubDetail;
     String? expenseSubDetail;
 
     if (selectedPoint != null) {
-      final selDt = selectedPoint.month;
-      final selMonthStart = DateTime(selDt.year, selDt.month, 1);
-      final selMonthEnd =
-          DateTime(selDt.year, selDt.month + 1, 0, 23, 59, 59, 999);
-      cardIncome = vm.incomeTotal(selMonthStart, selMonthEnd);
-      cardExpense = vm.spentTotal(selMonthStart, selMonthEnd);
-      cardScopeLabel = _shortMonth(selDt.month);
+      cardIncome = selectedPoint.income;
+      cardExpense = selectedPoint.expense;
+      cardScopeLabel = selectedPoint.label;
 
-      // In Week or Month view, also show the tapped day's exact figure under the month total.
+      // In Week or Month view, also show that point's full month summary underneath.
       if (_waveRange != WaveRange.sixMonths) {
-        final dayTag = '${selDt.day} ${_shortMonth(selDt.month)}';
+        final selDt = selectedPoint.month;
+        final selMonthStart = DateTime(selDt.year, selDt.month, 1);
+        final selMonthEnd =
+            DateTime(selDt.year, selDt.month + 1, 0, 23, 59, 59, 999);
+        final mIn = vm.incomeTotal(selMonthStart, selMonthEnd);
+        final mOut = vm.spentTotal(selMonthStart, selMonthEnd);
+        final mLabel = _shortMonth(selDt.month);
         incomeSubDetail =
-            '$dayTag: ${MoneyFormat.compact(selectedPoint.income, symbol: symbol)}';
+            '$mLabel total: ${MoneyFormat.compact(mIn, symbol: symbol)}';
         expenseSubDetail =
-            '$dayTag: ${MoneyFormat.compact(selectedPoint.expense, symbol: symbol)}';
+            '$mLabel total: ${MoneyFormat.compact(mOut, symbol: symbol)}';
       }
     }
 
@@ -163,24 +180,31 @@ class _ReportsScreenState extends State<ReportsScreen> {
         : null;
 
     // Build category breakdown (expenses normally, or income when Income tab is active)
-    // across the user-chosen period (`Today`, `This week`, `This month`, `This year`, `All time`).
+    // across the user-chosen period (including Custom range).
     final isIncomeMode = _filter == AnalyticsFilter.income;
-    final categoryStart = _categoryPeriod.startFor(now);
+    final categoryStart = _categoryPeriod.startFor(
+      now,
+      customRange: _customCategoryRange,
+    );
+    final categoryEnd = _categoryPeriod.endFor(
+      now,
+      customRange: _customCategoryRange,
+    );
     final categoryItems = _buildCategoryDetails(
       vm: vm,
       start: categoryStart,
-      end: now,
+      end: categoryEnd,
       isIncome: isIncomeMode,
     );
 
     // Filter recent transactions for Transactions History.
     final historyTxs = _filterHistoryTransactions(vm.transactions, now);
 
-    // Hero figure shows total spent in a year on load (and adapts on Income pill).
+    // Hero figure shows total spent in the last 12 months on load (and adapts on Income pill).
     final heroLabel = switch (_filter) {
-      AnalyticsFilter.all => 'Total spent in ${now.year}',
-      AnalyticsFilter.income => 'Total income in ${now.year}',
-      AnalyticsFilter.expense => 'Total spent in ${now.year}',
+      AnalyticsFilter.all => 'Total spent (last 12 months)',
+      AnalyticsFilter.income => 'Total income (last 12 months)',
+      AnalyticsFilter.expense => 'Total spent (last 12 months)',
       AnalyticsFilter.savings => 'Total savings',
     };
     final heroAmount = switch (_filter) {
@@ -308,7 +332,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                         border: Border.all(color: p.border),
                                       ),
                                       child: Text(
-                                        'Show ${now.year}',
+                                        'Show 12 months',
                                         style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w700,
@@ -400,17 +424,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                   ? 'Income by category'
                                   : 'Spend by category',
                               subtitle:
-                                  '${_categoryPeriod.label} · ${categoryItems.length} ${categoryItems.length == 1 ? 'category' : 'categories'}',
+                                  '${_categoryPeriod.displayLabel(customRange: _customCategoryRange)} · ${categoryItems.length} ${categoryItems.length == 1 ? 'category' : 'categories'}',
                               items: categoryItems,
                               symbol: symbol,
                               motionKey: _motionKey,
                               period: _categoryPeriod,
+                              customRange: _customCategoryRange,
                               isIncomeMode: isIncomeMode,
-                              onPeriodChanged: (per) =>
-                                  setState(() => _categoryPeriod = per),
+                              onPeriodChanged: _selectCategoryPeriod,
                               emptyMessage: isIncomeMode
-                                  ? 'No income recorded in ${_categoryPeriod.label.toLowerCase()}'
-                                  : 'No spending recorded in ${_categoryPeriod.label.toLowerCase()}',
+                                  ? 'No income recorded in ${_categoryPeriod.displayLabel(customRange: _customCategoryRange).toLowerCase()}'
+                                  : 'No spending recorded in ${_categoryPeriod.displayLabel(customRange: _customCategoryRange).toLowerCase()}',
                             ),
                             const SizedBox(height: 16),
 
