@@ -332,7 +332,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               const SizedBox(width: 28),
                               _HeroCircleAction(
                                 key: const Key('hero_more_button'),
-                                icon: Icons.more_vert_rounded,
+                                icon: Icons.more_vert,
                                 label: 'More',
                                 highlighted: false,
                                 onTap: () => _showMoreGroupsSheet(vm),
@@ -472,7 +472,7 @@ class _UserGreetingChip extends StatelessWidget {
                     ),
                   )
                 : const Icon(
-                    Icons.person_outline_rounded,
+                    Icons.person_outline,
                     color: Colors.white,
                     size: 19,
                   ),
@@ -654,9 +654,7 @@ class _HeroFlowCard extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  isIncome
-                      ? Icons.south_west_rounded
-                      : Icons.north_east_rounded,
+                  isIncome ? Icons.call_received : Icons.call_made,
                   color: badgeColor,
                   size: 15,
                 ),
@@ -680,35 +678,54 @@ class _HeroFlowCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: _SplitMoneyText(
-              amount: todayAmount,
-              symbol: symbol,
-              wholeStyle: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-                color: Colors.white,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: _formatPlainAmount(todayAmount),
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                  TextSpan(
+                    text: ' ${symbol.toLowerCase()}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ),
+                ],
               ),
-              decimalStyle: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Colors.white.withValues(alpha: 0.65),
-              ),
+              maxLines: 1,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            'Today · Month: ${MoneyFormat.compact(monthAmount, symbol: symbol)}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: Colors.white.withValues(alpha: 0.72),
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '${_formatPlainAmount(monthAmount)} ${symbol.toLowerCase()} (month)',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.78),
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  String _formatPlainAmount(double amount) {
+    final abs = amount.abs();
+    return abs == abs.roundToDouble()
+        ? NumberFormat('#,##0').format(abs)
+        : NumberFormat('#,##0.##').format(abs);
   }
 }
 
@@ -1233,7 +1250,7 @@ class _GroupStatusCard extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  Icons.chevron_right_rounded,
+                  Icons.chevron_right,
                   size: 16,
                   color: c.mutedForeground,
                 ),

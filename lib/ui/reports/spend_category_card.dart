@@ -554,10 +554,10 @@ class _CategoryExpandableRow extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           AnimatedRotation(
-                            turns: isExpanded ? 0.5 : 0.0,
+                            turns: isExpanded ? -0.25 : 0.25,
                             duration: const Duration(milliseconds: 200),
                             child: Icon(
-                              Icons.keyboard_arrow_down_rounded,
+                              Icons.chevron_right,
                               size: 16,
                               color: p.textSecondary,
                             ),
@@ -719,7 +719,7 @@ class _CategoryExpandableRow extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 4),
                                   Icon(
-                                    Icons.chevron_right_rounded,
+                                    Icons.chevron_right,
                                     size: 15,
                                     color: p.textSecondary,
                                   ),

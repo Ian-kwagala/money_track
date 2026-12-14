@@ -321,13 +321,13 @@ class AnalyticsTopBar extends StatelessWidget {
               child: showBack
                   ? _CircleActionButton(
                       palette: p,
-                      icon: Icons.chevron_left_rounded,
+                      icon: Icons.chevron_left,
                       tooltip: 'Back',
                       onTap: () => Navigator.maybePop(context),
                     )
                   : _CircleActionButton(
                       palette: p,
-                      icon: Icons.refresh_rounded,
+                      icon: Icons.refresh,
                       tooltip: 'Replay live count',
                       onTap: onReplay,
                     ),
@@ -370,7 +370,7 @@ class AnalyticsTopBar extends StatelessWidget {
                     value: 'replay',
                     child: Row(
                       children: [
-                        Icon(Icons.play_circle_outline_rounded, size: 18, color: p.lime),
+                        Icon(Icons.refresh, size: 18, color: p.lime),
                         const SizedBox(width: 10),
                         Text('Replay motion', style: TextStyle(color: p.textPrimary, fontSize: 13)),
                       ],
@@ -414,7 +414,7 @@ class AnalyticsTopBar extends StatelessWidget {
                   shape: BoxShape.circle,
                   border: Border.all(color: p.border),
                 ),
-                child: Icon(Icons.more_horiz_rounded, color: p.textPrimary, size: 20),
+                child: Icon(Icons.more_vert, color: p.textPrimary, size: 20),
               ),
             ),
           ],

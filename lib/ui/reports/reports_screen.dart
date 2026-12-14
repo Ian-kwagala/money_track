@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -662,7 +664,7 @@ class _ExpenseInsightBanner extends StatelessWidget {
                 ),
               ),
               Icon(
-                Icons.chevron_right_rounded,
+                Icons.chevron_right,
                 color: palette.lavenderInk,
                 size: 24,
               ),
@@ -745,10 +747,13 @@ class _TransactionsHistorySection extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 18,
-                      color: p.textSecondary,
+                    Transform.rotate(
+                      angle: math.pi / 2,
+                      child: Icon(
+                        Icons.chevron_right,
+                        size: 18,
+                        color: p.textSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -862,7 +867,7 @@ class _HistoryTxRow extends StatelessWidget {
               icon: isTransfer ? '' : (cat?.icon ?? ''),
               color: avatarColor,
               size: 40,
-              fallback: isTransfer ? Icons.swap_horiz_rounded : null,
+              fallback: isTransfer ? Icons.swap_horiz : null,
             ),
             const SizedBox(width: 12),
             Expanded(

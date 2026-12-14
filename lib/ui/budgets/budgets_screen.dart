@@ -911,7 +911,7 @@ class _DebtsStatusSection extends StatelessWidget {
             ),
             TextButton.icon(
               onPressed: onOpenDebts,
-              icon: const Icon(Icons.open_in_new_rounded, size: 14),
+              icon: const Icon(Icons.open_in_new, size: 14),
               label: Text(
                 openCount > 0 ? 'Manage ($openCount open)' : 'Manage debts',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
@@ -968,7 +968,7 @@ class _DebtsStatusSection extends StatelessWidget {
                       ),
                     ),
                     Icon(
-                      Icons.chevron_right_rounded,
+                      Icons.chevron_right,
                       color: c.mutedForeground,
                     ),
                   ],

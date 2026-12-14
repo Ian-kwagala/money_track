@@ -237,10 +237,13 @@ class _SavingPlansViewState extends State<SavingPlansView>
                       ),
                     ),
                     const SizedBox(width: 4),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 18,
-                      color: p.textSecondary,
+                    Transform.rotate(
+                      angle: math.pi / 2,
+                      child: Icon(
+                        Icons.chevron_right,
+                        size: 18,
+                        color: p.textSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -335,7 +338,7 @@ class _SavingPlansViewState extends State<SavingPlansView>
                 elevation: 0,
                 shape: const StadiumBorder(),
               ),
-              icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: p.limeInk),
+              icon: Icon(Icons.add_circle_outline, size: 20, color: p.limeInk),
               label: Text(
                 'New Saving Plans',
                 style: TextStyle(
@@ -827,7 +830,7 @@ class _SavingPlanCard extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     color: p.cardElevated,
                     icon: Icon(
-                      Icons.more_vert_rounded,
+                      Icons.more_vert,
                       size: 18,
                       color: p.textSecondary,
                     ),
