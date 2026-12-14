@@ -1,14 +1,46 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/budget.dart';
 import '../../models/category.dart';
 import '../../models/transaction.dart';
+import '../../viewmodels/tracker_view_model.dart';
 import '../add_transaction/add_transaction_screen.dart';
 import '../format/money_format.dart';
+import '../theme/app_theme.dart';
 import '../widgets/category_avatar.dart';
 import 'analytics_widgets.dart';
+
+/// Time period choices for the Spend by Category breakdown and Category Details.
+enum CategoryPeriod {
+  today('Today'),
+  week('This week'),
+  month('This month'),
+  year('This year'),
+  all('All time');
+
+  const CategoryPeriod(this.label);
+  final String label;
+
+  /// Inclusive start DateTime for filtering transactions up to [now].
+  DateTime? startFor(DateTime now) {
+    switch (this) {
+      case CategoryPeriod.today:
+        return DateTime(now.year, now.month, now.day);
+      case CategoryPeriod.week:
+        return DateTime(now.year, now.month, now.day)
+            .subtract(const Duration(days: 6));
+      case CategoryPeriod.month:
+        return DateTime(now.year, now.month, 1);
+      case CategoryPeriod.year:
+        return DateTime(now.year, 1, 1);
+      case CategoryPeriod.all:
+        return null;
+    }
+  }
+}
 
 /// Aggregated statistics and matching transactions for a single category
 /// during the active period.
@@ -33,14 +65,21 @@ class CategoryDetailData {
         0,
         (maxVal, t) => t.amount > maxVal ? t.amount : maxVal,
       );
+  double get smallest => transactions.isEmpty
+      ? 0
+      : transactions.fold<double>(
+          transactions.first.amount,
+          (minVal, t) => t.amount < minVal ? t.amount : minVal,
+        );
 }
 
 /// Interactive category breakdown card with:
-/// - Animated multi-segment donut ring that sweeps in on load / tab change.
+/// - Period selector (`Today`, `This week`, `This month`, `This year`, `All time`).
+/// - Animated multi-segment donut ring that sweeps in on load / period change.
 /// - Real-time counting total (or selected category total) in the donut center.
-/// - Tappable category rows that smoothly expand to reveal per-category details:
-///   transaction count, average amount, largest transaction, budget progress
-///   (if configured), and the underlying transactions list.
+/// - Tappable category rows that expand inline AND provide a dedicated
+///   `Summary & history` sheet with full category stats, wallet split, and
+///   complete category transaction history.
 class SpendCategoryCard extends StatefulWidget {
   final String title;
   final String subtitle;
@@ -48,6 +87,9 @@ class SpendCategoryCard extends StatefulWidget {
   final String symbol;
   final int motionKey;
   final String emptyMessage;
+  final CategoryPeriod period;
+  final ValueChanged<CategoryPeriod> onPeriodChanged;
+  final bool isIncomeMode;
 
   const SpendCategoryCard({
     super.key,
@@ -56,7 +98,10 @@ class SpendCategoryCard extends StatefulWidget {
     required this.items,
     required this.symbol,
     required this.motionKey,
-    this.emptyMessage = 'No spending recorded this month',
+    required this.period,
+    required this.onPeriodChanged,
+    this.isIncomeMode = false,
+    this.emptyMessage = 'No spending recorded in this period',
   });
 
   @override
@@ -71,7 +116,7 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
   /// Currently expanded/selected category ID, or null when collapsed.
   String? _selectedCategoryId;
 
-  /// Tracks categories whose full transaction list (beyond 5 rows) is expanded.
+  /// Tracks categories whose inline transaction list (beyond 5 rows) is expanded.
   final Set<String> _showAllTx = <String>{};
 
   @override
@@ -91,7 +136,8 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
   @override
   void didUpdateWidget(covariant SpendCategoryCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.motionKey != oldWidget.motionKey) {
+    if (widget.motionKey != oldWidget.motionKey ||
+        widget.period != oldWidget.period) {
       _ringController.forward(from: 0);
     }
     if (_selectedCategoryId != null &&
@@ -110,6 +156,20 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
     setState(() {
       _selectedCategoryId = _selectedCategoryId == id ? null : id;
     });
+  }
+
+  Future<void> _openCategoryDetailsSheet(CategoryDetailData data) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _CategoryDetailsSheet(
+        category: data.category,
+        initialPeriod: widget.period,
+        isIncomeMode: widget.isIncomeMode,
+        symbol: widget.symbol,
+      ),
+    );
   }
 
   @override
@@ -159,23 +219,65 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
                   ],
                 ),
               ),
-              if (widget.items.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              const SizedBox(width: 8),
+              // Period selector pill so the user can choose which expenses to view
+              PopupMenuButton<CategoryPeriod>(
+                color: p.cardElevated,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: p.border),
+                ),
+                onSelected: widget.onPeriodChanged,
+                itemBuilder: (_) => [
+                  for (final per in CategoryPeriod.values)
+                    PopupMenuItem(
+                      value: per,
+                      child: Text(
+                        per.label,
+                        style: TextStyle(
+                          color: per == widget.period ? p.lime : p.textPrimary,
+                          fontWeight: per == widget.period
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                ],
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: p.cardElevated,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(color: p.border),
                   ),
-                  child: Text(
-                    'Tap category for details',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      color: p.textSecondary,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        widget.period.label,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Transform.rotate(
+                        angle: math.pi / 2,
+                        child: Icon(
+                          Icons.chevron_right,
+                          size: 15,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+              ),
             ],
           ),
           const SizedBox(height: 18),
@@ -332,6 +434,8 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
                 showAllTransactions:
                     _showAllTx.contains(widget.items[i].category.id),
                 onToggle: () => _toggleCategory(widget.items[i].category.id),
+                onOpenFullDetails: () =>
+                    _openCategoryDetailsSheet(widget.items[i]),
                 onToggleShowAll: () {
                   setState(() {
                     final id = widget.items[i].category.id;
@@ -358,7 +462,6 @@ class _SpendCategoryCardState extends State<SpendCategoryCard>
     final dy = pos.dy - center.dy;
     final dist = math.sqrt(dx * dx + dy * dy);
     if (dist < 32 || dist > 64) {
-      // Tapping the center resets selection to Total.
       setState(() => _selectedCategoryId = null);
       return;
     }
@@ -402,7 +505,6 @@ class _AnimatedDonutPainter extends CustomPainter {
     final radius = size.width / 2 - 14;
     const baseStroke = 16.0;
 
-    // Subtle background ring track
     canvas.drawCircle(
       center,
       radius,
@@ -467,6 +569,7 @@ class _CategoryExpandableRow extends StatelessWidget {
   final bool isExpanded;
   final bool showAllTransactions;
   final VoidCallback onToggle;
+  final VoidCallback onOpenFullDetails;
   final VoidCallback onToggleShowAll;
 
   const _CategoryExpandableRow({
@@ -477,6 +580,7 @@ class _CategoryExpandableRow extends StatelessWidget {
     required this.isExpanded,
     required this.showAllTransactions,
     required this.onToggle,
+    required this.onOpenFullDetails,
     required this.onToggleShowAll,
   });
 
@@ -495,7 +599,9 @@ class _CategoryExpandableRow extends StatelessWidget {
         color: isExpanded ? p.cardElevated : Colors.transparent,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isExpanded ? catColor.withValues(alpha: 0.45) : p.border.withValues(alpha: 0.55),
+          color: isExpanded
+              ? catColor.withValues(alpha: 0.45)
+              : p.border.withValues(alpha: 0.55),
         ),
       ),
       child: Column(
@@ -567,7 +673,6 @@ class _CategoryExpandableRow extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  // Animated share bar (or budget usage bar when a budget exists)
                   TweenAnimationBuilder<double>(
                     key: ValueKey('${data.category.id}_$motionKey'),
                     tween: Tween<double>(begin: 0, end: data.pct.clamp(0.0, 1.0)),
@@ -592,7 +697,7 @@ class _CategoryExpandableRow extends StatelessWidget {
             ),
           ),
 
-          // Expandable category details panel
+          // Expandable category summary & transaction history preview
           AnimatedSize(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOutCubic,
@@ -604,7 +709,6 @@ class _CategoryExpandableRow extends StatelessWidget {
                       children: [
                         Divider(color: p.border, height: 1),
                         const SizedBox(height: 10),
-                        // Quick per-category metrics row
                         Row(
                           children: [
                             Expanded(
@@ -655,13 +759,58 @@ class _CategoryExpandableRow extends StatelessWidget {
                           ),
                         ],
                         const SizedBox(height: 10),
-                        Text(
-                          'Transactions in ${data.category.name}',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: p.textSecondary,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Transactions in ${data.category.name}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: onOpenFullDetails,
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.isDark
+                                      ? p.lime.withValues(alpha: 0.16)
+                                      : AppColors.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.open_in_new,
+                                      size: 12,
+                                      color: p.isDark
+                                          ? p.lime
+                                          : AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Summary & history',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: p.isDark
+                                            ? p.lime
+                                            : AppColors.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 6),
                         for (final tx in (showAllTransactions
@@ -747,7 +896,7 @@ class _CategoryExpandableRow extends StatelessWidget {
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
-                                  color: p.isDark ? p.lime : p.lavenderDeep,
+                                  color: p.isDark ? p.lime : AppColors.primary,
                                 ),
                               ),
                             ),
@@ -758,6 +907,483 @@ class _CategoryExpandableRow extends StatelessWidget {
                 : const SizedBox.shrink(),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Dedicated Category Details sheet showing:
+/// - Period switcher (`Today`, `This week`, `This month`, `This year`, `All time`)
+/// - Category Summary (total, share, count, average, largest, smallest, budget,
+///   and per-wallet breakdown)
+/// - Full Transaction History for that category.
+class _CategoryDetailsSheet extends StatefulWidget {
+  final Category category;
+  final CategoryPeriod initialPeriod;
+  final bool isIncomeMode;
+  final String symbol;
+
+  const _CategoryDetailsSheet({
+    required this.category,
+    required this.initialPeriod,
+    required this.isIncomeMode,
+    required this.symbol,
+  });
+
+  @override
+  State<_CategoryDetailsSheet> createState() => _CategoryDetailsSheetState();
+}
+
+class _CategoryDetailsSheetState extends State<_CategoryDetailsSheet> {
+  late CategoryPeriod _period;
+
+  @override
+  void initState() {
+    super.initState();
+    _period = widget.initialPeriod;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vm = context.watch<TrackerViewModel>();
+    final p = AnalyticsPalette.of(context);
+    final now = DateTime.now();
+    final start = _period.startFor(now);
+    final targetType = widget.isIncomeMode ? TxType.income : TxType.expense;
+
+    // Collect transactions for this category and overall period total for share %.
+    var overallPeriodTotal = 0.0;
+    final catTxs = <TxRecord>[];
+    for (final tx in vm.transactions) {
+      if (tx.type != targetType) continue;
+      if (start != null && tx.dateTime.isBefore(start)) continue;
+      if (tx.dateTime.isAfter(now)) continue;
+      overallPeriodTotal += tx.amount;
+      if (tx.categoryId == widget.category.id) {
+        catTxs.add(tx);
+      }
+    }
+    catTxs.sort((a, b) => b.dateTime.compareTo(a.dateTime));
+
+    final catTotal = catTxs.fold<double>(0, (s, t) => s + t.amount);
+    final sharePct =
+        overallPeriodTotal > 0 ? (catTotal / overallPeriodTotal) * 100 : 0.0;
+    final avg = catTxs.isNotEmpty ? catTotal / catTxs.length : 0.0;
+    final largest = catTxs.fold<double>(0, (m, t) => t.amount > m ? t.amount : m);
+    final smallest = catTxs.isEmpty
+        ? 0.0
+        : catTxs.fold<double>(
+            catTxs.first.amount,
+            (m, t) => t.amount < m ? t.amount : m,
+          );
+    final budget =
+        widget.isIncomeMode ? null : vm.budgetForCategory(widget.category.id);
+    final budgetLimit = budget?.monthlyEquivalent ?? 0;
+
+    // Breakdown by wallet for this category
+    final walletTotals = <String, double>{};
+    for (final tx in catTxs) {
+      walletTotals[tx.walletId] = (walletTotals[tx.walletId] ?? 0) + tx.amount;
+    }
+    final walletEntries = walletTotals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    final catColor = Color(widget.category.color);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        18,
+        12,
+        18,
+        MediaQuery.viewPaddingOf(context).bottom + 20,
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: p.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              // Header with category avatar, name, and close button
+              Row(
+                children: [
+                  CategoryAvatar(
+                    icon: widget.category.icon,
+                    color: catColor,
+                    size: 44,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.category.name,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          '${widget.isIncomeMode ? 'Income' : 'Expense'} category summary',
+                          style: TextStyle(fontSize: 12, color: p.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close, color: p.textSecondary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Period pills inside the sheet
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final per in CategoryPeriod.values) ...[
+                      GestureDetector(
+                        onTap: () => setState(() => _period = per),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _period == per
+                                ? (p.isDark ? p.lime : AppColors.primary)
+                                : p.card,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: _period == per
+                                  ? (p.isDark ? p.lime : AppColors.primary)
+                                  : p.border,
+                            ),
+                          ),
+                          child: Text(
+                            per.label,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: _period == per
+                                  ? (p.isDark ? p.limeInk : Colors.white)
+                                  : p.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Category Summary Card
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: p.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Category summary · ${_period.label}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            MoneyFormat.money(catTotal, symbol: widget.symbol),
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: catColor.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${sharePct.round()}% of total',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: catColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _DetailMetricTile(
+                            label: 'Transactions',
+                            value: '${catTxs.length}',
+                            palette: p,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _DetailMetricTile(
+                            label: 'Average',
+                            value: MoneyFormat.compact(
+                              avg,
+                              symbol: widget.symbol,
+                            ),
+                            palette: p,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _DetailMetricTile(
+                            label: 'Largest',
+                            value: MoneyFormat.compact(
+                              largest,
+                              symbol: widget.symbol,
+                            ),
+                            palette: p,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _DetailMetricTile(
+                            label: 'Smallest',
+                            value: MoneyFormat.compact(
+                              smallest,
+                              symbol: widget.symbol,
+                            ),
+                            palette: p,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (budgetLimit > 0) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Monthly budget: ${MoneyFormat.money(budgetLimit, symbol: widget.symbol)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                    if (walletEntries.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Divider(color: p.border, height: 1),
+                      const SizedBox(height: 10),
+                      Text(
+                        'By wallet',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      for (final w in walletEntries)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.account_balance_wallet_outlined,
+                                size: 14,
+                                color: p.textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  vm.walletById(w.key).name,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                MoneyFormat.money(
+                                  w.value,
+                                  symbol: widget.symbol,
+                                ),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Category Transaction History
+              Text(
+                'Transaction history (${catTxs.length})',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: p.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (catTxs.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Text(
+                    'No ${widget.category.name} transactions in ${_period.label.toLowerCase()}.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+                  ),
+                )
+              else
+                Container(
+                  decoration: BoxDecoration(
+                    color: p.card,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: p.border),
+                  ),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < catTxs.length; i++) ...[
+                        InkWell(
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  AddTransactionScreen(edit: catTxs[i]),
+                            ),
+                          ),
+                          borderRadius: BorderRadius.circular(16),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        catTxs[i].note.isNotEmpty
+                                            ? catTxs[i].note
+                                            : widget.category.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '${vm.walletById(catTxs[i].walletId).name} · ${MoneyFormat.shortDay(catTxs[i].dateTime)}, ${MoneyFormat.time(catTxs[i].dateTime)}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: p.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  MoneyFormat.money(
+                                    catTxs[i].amount,
+                                    symbol: widget.symbol,
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.chevron_right,
+                                  size: 16,
+                                  color: p.textSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (i < catTxs.length - 1)
+                          Divider(
+                            height: 1,
+                            indent: 14,
+                            endIndent: 14,
+                            color: p.border.withValues(alpha: 0.7),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -781,7 +1407,7 @@ class _DetailMetricTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: palette.card,
+        color: palette.cardElevated,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: palette.border),
       ),

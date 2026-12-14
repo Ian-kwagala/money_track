@@ -50,6 +50,7 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   AnalyticsFilter _filter = AnalyticsFilter.all;
   WaveRange _waveRange = WaveRange.sixMonths;
+  CategoryPeriod _categoryPeriod = CategoryPeriod.month;
   _TxHistorySpan _txSpan = _TxHistorySpan.month;
 
   /// Null until the user taps or drags on the wave chart to inspect a month/point.
@@ -161,11 +162,13 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ? ((thisMonthExpense - lastMonthExpense) / lastMonthExpense) * 100
         : null;
 
-    // Build category breakdown (expenses normally, or income when Income tab is active).
+    // Build category breakdown (expenses normally, or income when Income tab is active)
+    // across the user-chosen period (`Today`, `This week`, `This month`, `This year`, `All time`).
     final isIncomeMode = _filter == AnalyticsFilter.income;
+    final categoryStart = _categoryPeriod.startFor(now);
     final categoryItems = _buildCategoryDetails(
       vm: vm,
-      start: thisMonthStart,
+      start: categoryStart,
       end: now,
       isIncome: isIncomeMode,
     );
@@ -391,19 +394,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
                             ),
                             const SizedBox(height: 16),
 
-                            // Spend (or Income) by category with expandable per-category details
+                            // Spend (or Income) by category with period picker & summary/history details
                             SpendCategoryCard(
                               title: isIncomeMode
                                   ? 'Income by category'
                                   : 'Spend by category',
                               subtitle:
-                                  '${_fullMonth(now.month)} ${now.year} · ${categoryItems.length} ${categoryItems.length == 1 ? 'category' : 'categories'}',
+                                  '${_categoryPeriod.label} · ${categoryItems.length} ${categoryItems.length == 1 ? 'category' : 'categories'}',
                               items: categoryItems,
                               symbol: symbol,
                               motionKey: _motionKey,
+                              period: _categoryPeriod,
+                              isIncomeMode: isIncomeMode,
+                              onPeriodChanged: (per) =>
+                                  setState(() => _categoryPeriod = per),
                               emptyMessage: isIncomeMode
-                                  ? 'No income recorded this month'
-                                  : 'No spending recorded this month',
+                                  ? 'No income recorded in ${_categoryPeriod.label.toLowerCase()}'
+                                  : 'No spending recorded in ${_categoryPeriod.label.toLowerCase()}',
                             ),
                             const SizedBox(height: 16),
 
@@ -489,7 +496,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   List<CategoryDetailData> _buildCategoryDetails({
     required TrackerViewModel vm,
-    required DateTime start,
+    required DateTime? start,
     required DateTime end,
     required bool isIncome,
   }) {
@@ -500,7 +507,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final grouped = <String, List<TxRecord>>{};
     for (final tx in vm.transactions) {
       if (tx.type != targetType) continue;
-      if (tx.dateTime.isBefore(start) || tx.dateTime.isAfter(end)) continue;
+      if (start != null && tx.dateTime.isBefore(start)) continue;
+      if (tx.dateTime.isAfter(end)) continue;
       final cid = tx.categoryId;
       if (!catMap.containsKey(cid)) continue;
       grouped.putIfAbsent(cid, () => []).add(tx);
@@ -573,11 +581,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String _shortMonth(int m) => const [
         'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
         'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-      ][m - 1];
-
-  String _fullMonth(int m) => const [
-        'January', 'February', 'March', 'April', 'May', 'June',
-        'July', 'August', 'September', 'October', 'November', 'December',
       ][m - 1];
 }
 
