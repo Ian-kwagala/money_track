@@ -807,11 +807,25 @@ class _WalletsStatusSheet extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(width: 12),
                   FilledButton.icon(
                     onPressed: () {
                       Navigator.pop(context);
                       showWalletEditor(parentContext);
                     },
+                    style: FilledButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: const StadiumBorder(),
+                      textStyle: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     icon: const Icon(Icons.add, size: 16),
                     label: const Text('Add'),
                   ),
