@@ -80,7 +80,7 @@ class _HomeShellState extends State<HomeShell> {
     final pages = <Widget>[
       const DashboardScreen(),
       const BudgetsScreen(),
-      const ReportsScreen(),
+      ReportsScreen(isActive: _index == 2),
       const AlertsScreen(),
       const SettingsScreen(),
     ];
