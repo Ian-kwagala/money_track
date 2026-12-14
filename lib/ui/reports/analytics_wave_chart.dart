@@ -10,14 +10,24 @@ import 'analytics_widgets.dart';
 enum AnalyticsFilter {
   all('All'),
   income('Income'),
-  outcome('Outcome'),
+  expense('Expense'),
   savings('Savings');
 
   const AnalyticsFilter(this.label);
   final String label;
 }
 
-/// One month's aggregated income and expense totals used by the Analytics
+/// Time span shown by the Analytics wave graph (`Week`, `Month`, or `6 months`).
+enum WaveRange {
+  week('Week'),
+  month('Month'),
+  sixMonths('6 Months');
+
+  const WaveRange(this.label);
+  final String label;
+}
+
+/// One point's aggregated income and expense totals used by the Analytics
 /// wave chart and the Income vs Expense bar chart.
 class MonthlyCashflow {
   final DateTime month;
@@ -36,17 +46,24 @@ class MonthlyCashflow {
 }
 
 /// Smooth dual-wave spline chart inspired by the reference design:
-/// - Neon-lime curve (`income`) and soft-lavender curve (`outcome`), both with
+/// - Neon-lime curve (`income`) and soft-lavender curve (`expense`), both with
 ///   fading area gradients underneath.
-/// - Progressive left-to-right + vertical rise motion whenever [motionKey] or
-///   [filter] changes.
+/// - Progressive left-to-right + vertical rise motion whenever [motionKey],
+///   [filter], or the point series changes.
 /// - Interactive vertical spotlight beam, glowing dot, and floating pill value
-///   callout that smoothly glide to whichever month the user taps or drags onto.
+///   callout that glide to whichever point the user taps or drags onto,
+///   notifying [onSelectIndex] so the summary cards update in real time.
 class AnalyticsWaveChart extends StatefulWidget {
   final List<MonthlyCashflow> months;
   final AnalyticsFilter filter;
   final String symbol;
   final int motionKey;
+
+  /// Index currently selected by tapping or dragging, or null for overview.
+  final int? selectedIndex;
+
+  /// Fired whenever the user taps or drags across the chart to inspect a point.
+  final ValueChanged<int>? onSelectIndex;
 
   const AnalyticsWaveChart({
     super.key,
@@ -54,6 +71,8 @@ class AnalyticsWaveChart extends StatefulWidget {
     required this.filter,
     required this.symbol,
     required this.motionKey,
+    this.selectedIndex,
+    this.onSelectIndex,
   });
 
   @override
@@ -64,12 +83,13 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _curveProgress;
-  late int _selectedIndex;
+  late int _localIndex;
 
   @override
   void initState() {
     super.initState();
-    _selectedIndex = widget.months.isEmpty ? 0 : widget.months.length - 1;
+    _localIndex = widget.selectedIndex ??
+        (widget.months.isEmpty ? 0 : widget.months.length - 1);
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 950),
@@ -84,11 +104,14 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
   @override
   void didUpdateWidget(covariant AnalyticsWaveChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_selectedIndex >= widget.months.length) {
-      _selectedIndex = math.max(0, widget.months.length - 1);
+    if (widget.selectedIndex != null) {
+      _localIndex = widget.selectedIndex!;
+    } else if (_localIndex >= widget.months.length) {
+      _localIndex = math.max(0, widget.months.length - 1);
     }
     if (widget.motionKey != oldWidget.motionKey ||
-        widget.filter != oldWidget.filter) {
+        widget.filter != oldWidget.filter ||
+        widget.months.length != oldWidget.months.length) {
       _controller.forward(from: 0);
     }
   }
@@ -105,8 +128,9 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
     if (count == 1) return;
     final step = width / (count - 1);
     final idx = (dx / step).round().clamp(0, count - 1);
-    if (idx != _selectedIndex) {
-      setState(() => _selectedIndex = idx);
+    if (idx != _localIndex || widget.selectedIndex == null) {
+      setState(() => _localIndex = idx);
+      widget.onSelectIndex?.call(idx);
     }
   }
 
@@ -117,23 +141,26 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
       return const SizedBox(height: 170);
     }
 
-    final safeIdx = _selectedIndex.clamp(0, widget.months.length - 1);
-    final selectedMonth = widget.months[safeIdx];
-    final showIncome = widget.filter != AnalyticsFilter.outcome;
-    final showOutcome = widget.filter != AnalyticsFilter.income;
+    final activeIdx = (widget.selectedIndex ?? _localIndex)
+        .clamp(0, widget.months.length - 1);
+    final selectedPoint = widget.months[activeIdx];
+    final showIncome = widget.filter != AnalyticsFilter.expense;
+    final showExpense = widget.filter != AnalyticsFilter.income;
 
     // Decide which curve carries the primary glowing dot & pill callout.
-    final pillAmount = switch (widget.filter) {
-      AnalyticsFilter.outcome => selectedMonth.expense,
-      AnalyticsFilter.income => selectedMonth.income,
-      _ => selectedMonth.income > 0 ? selectedMonth.income : selectedMonth.expense,
-    };
-    final pillIsOutcome = widget.filter == AnalyticsFilter.outcome ||
+    // On `All`, show the selected point's expense when it's larger or income is 0,
+    // or show income when income is present — matching the active highlight.
+    final pillIsExpense = widget.filter == AnalyticsFilter.expense ||
         (widget.filter == AnalyticsFilter.all &&
-            selectedMonth.income == 0 &&
-            selectedMonth.expense > 0);
-    final pillColor = pillIsOutcome ? p.lavender : p.lime;
-    final pillInk = pillIsOutcome ? p.lavenderInk : p.limeInk;
+            selectedPoint.income == 0 &&
+            selectedPoint.expense > 0);
+    final pillAmount = pillIsExpense ? selectedPoint.expense : selectedPoint.income;
+    final pillColor = pillIsExpense ? p.lavender : p.lime;
+    final pillInk = pillIsExpense ? p.lavenderInk : p.limeInk;
+
+    // Thin out bottom x-axis labels when showing 30-day Month series so labels never collide.
+    final count = widget.months.length;
+    final labelStep = count > 10 ? (count / 6).ceil() : 1;
 
     return Column(
       children: [
@@ -144,21 +171,18 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
               final width = constraints.maxWidth;
               const chartTop = 44.0;
               const chartBottom = 158.0;
-              final count = widget.months.length;
               final dxStep = count > 1 ? width / (count - 1) : 0.0;
 
-              // Compute normalized y-coordinates so both waves share one scale.
               double maxVal = 0;
               for (final m in widget.months) {
                 if (showIncome && m.income > maxVal) maxVal = m.income;
-                if (showOutcome && m.expense > maxVal) maxVal = m.expense;
+                if (showExpense && m.expense > maxVal) maxVal = m.expense;
               }
               final hasData = maxVal > 0;
               if (!hasData) maxVal = 1;
 
               double yFor(double value) {
                 final norm = (value / maxVal).clamp(0.0, 1.0);
-                // Keep a graceful band so curves never touch the top edge.
                 return lerpDouble(chartBottom - 16, chartTop + 14, norm)!;
               }
 
@@ -171,7 +195,7 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
                         : chartBottom - 28 - math.sin(i * 1.1) * 10,
                   ),
               ];
-              final outcomePoints = [
+              final expensePoints = [
                 for (var i = 0; i < count; i++)
                   Offset(
                     count == 1 ? width / 2 : i * dxStep,
@@ -181,10 +205,9 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
                   ),
               ];
 
-              final activePoints = pillIsOutcome ? outcomePoints : incomePoints;
-              final activePt = activePoints[safeIdx];
+              final activePoints = pillIsExpense ? expensePoints : incomePoints;
+              final activePt = activePoints[activeIdx];
 
-              // Clamp pill horizontally so it never clips off the screen edges.
               const pillEstimatedWidth = 98.0;
               final pillLeft = (activePt.dx - pillEstimatedWidth / 2)
                   .clamp(4.0, math.max(4.0, width - pillEstimatedWidth - 4.0))
@@ -193,6 +216,8 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (d) => _selectAtDx(d.localPosition.dx, width),
+                onHorizontalDragStart: (d) =>
+                    _selectAtDx(d.localPosition.dx, width),
                 onHorizontalDragUpdate: (d) =>
                     _selectAtDx(d.localPosition.dx, width),
                 child: AnimatedBuilder(
@@ -209,10 +234,10 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
                           child: CustomPaint(
                             painter: _WavePainter(
                               incomePoints: incomePoints,
-                              outcomePoints: outcomePoints,
+                              expensePoints: expensePoints,
                               showIncome: showIncome,
-                              showOutcome: showOutcome,
-                              activeIndex: safeIdx,
+                              showExpense: showExpense,
+                              activeIndex: activeIdx,
                               activePoint: activePt,
                               progress: t,
                               baselineY: chartBottom,
@@ -235,7 +260,7 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
                               child: Container(
                                 constraints: const BoxConstraints(
                                   minWidth: 74,
-                                  maxWidth: 126,
+                                  maxWidth: 132,
                                 ),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 11,
@@ -253,10 +278,7 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
                                   ],
                                 ),
                                 child: Text(
-                                  MoneyFormat.compact(
-                                    pillAmount,
-                                    symbol: widget.symbol,
-                                  ),
+                                  '${selectedPoint.label}: ${MoneyFormat.compact(pillAmount, symbol: widget.symbol)}',
                                   textAlign: TextAlign.center,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -279,28 +301,32 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
           ),
         ),
         const SizedBox(height: 6),
-        // Interactive month labels underneath the wave, highlighting the active month.
+        // Interactive bottom labels; thinned automatically for 30-day Month view.
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            for (var i = 0; i < widget.months.length; i++)
-              GestureDetector(
-                onTap: () => setState(() => _selectedIndex = i),
-                behavior: HitTestBehavior.opaque,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 180),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight:
-                          i == safeIdx ? FontWeight.w700 : FontWeight.w500,
-                      color: i == safeIdx ? p.lime : p.textSecondary,
+            for (var i = 0; i < count; i++)
+              if ((count - 1 - i) % labelStep == 0)
+                GestureDetector(
+                  onTap: () {
+                    setState(() => _localIndex = i);
+                    widget.onSelectIndex?.call(i);
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                    child: AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 180),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight:
+                            i == activeIdx ? FontWeight.w700 : FontWeight.w500,
+                        color: i == activeIdx ? p.lime : p.textSecondary,
+                      ),
+                      child: Text(widget.months[i].label),
                     ),
-                    child: Text(widget.months[i].label),
                   ),
                 ),
-              ),
           ],
         ),
       ],
@@ -310,9 +336,9 @@ class _AnalyticsWaveChartState extends State<AnalyticsWaveChart>
 
 class _WavePainter extends CustomPainter {
   final List<Offset> incomePoints;
-  final List<Offset> outcomePoints;
+  final List<Offset> expensePoints;
   final bool showIncome;
-  final bool showOutcome;
+  final bool showExpense;
   final int activeIndex;
   final Offset activePoint;
   final double progress;
@@ -323,9 +349,9 @@ class _WavePainter extends CustomPainter {
 
   _WavePainter({
     required this.incomePoints,
-    required this.outcomePoints,
+    required this.expensePoints,
     required this.showIncome,
-    required this.showOutcome,
+    required this.showExpense,
     required this.activeIndex,
     required this.activePoint,
     required this.progress,
@@ -337,8 +363,6 @@ class _WavePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Animate points vertically up from the baseline and clip horizontally for
-    // a smooth wave-drawing motion effect.
     List<Offset> animate(List<Offset> raw) => [
           for (final pt in raw)
             Offset(pt.dx, lerpDouble(baselineY - 10, pt.dy, progress)!),
@@ -350,14 +374,16 @@ class _WavePainter extends CustomPainter {
     );
 
     canvas.save();
-    canvas.clipRect(Rect.fromLTWH(0, 0, size.width * progress.clamp(0.02, 1.0), size.height));
+    canvas.clipRect(
+      Rect.fromLTWH(0, 0, size.width * progress.clamp(0.02, 1.0), size.height),
+    );
 
-    // Draw Outcome (lavender) wave first so Income (lime) sits cleanly on top.
-    if (showOutcome && outcomePoints.isNotEmpty) {
+    // Draw Expense (lavender) wave first so Income (lime) sits cleanly on top.
+    if (showExpense && expensePoints.isNotEmpty) {
       _drawWave(
         canvas,
         size,
-        animate(outcomePoints),
+        animate(expensePoints),
         color: palette.lavender,
         strokeWidth: showIncome ? 2.0 : 2.6,
         fillTopAlpha: showIncome ? 0.14 : 0.24,
@@ -377,7 +403,7 @@ class _WavePainter extends CustomPainter {
 
     canvas.restore();
 
-    // Vertical spotlight column + glowing dot on the selected month.
+    // Vertical spotlight column + glowing dot on the active point.
     if (progress > 0.35) {
       final spotAlpha = ((progress - 0.35) / 0.65).clamp(0.0, 1.0);
       final beamRect = Rect.fromLTWH(
@@ -400,19 +426,16 @@ class _WavePainter extends CustomPainter {
         beamPaint,
       );
 
-      // Soft outer halo
       canvas.drawCircle(
         animatedActive,
         10,
         Paint()..color = pillColor.withValues(alpha: 0.26 * spotAlpha),
       );
-      // Bright dot ring
       canvas.drawCircle(
         animatedActive,
         5,
         Paint()..color = pillColor.withValues(alpha: spotAlpha),
       );
-      // Crisp inner highlight
       canvas.drawCircle(
         animatedActive,
         2.5,
@@ -431,7 +454,6 @@ class _WavePainter extends CustomPainter {
   }) {
     final path = _smoothPath(pts);
 
-    // Soft vertical glow fill underneath the curve.
     final fillPath = Path.from(path)
       ..lineTo(pts.last.dx, baselineY)
       ..lineTo(pts.first.dx, baselineY)
@@ -448,7 +470,6 @@ class _WavePainter extends CustomPainter {
       ).createShader(Rect.fromLTWH(0, 0, size.width, baselineY));
     canvas.drawPath(fillPath, fillPaint);
 
-    // Subtle outer glow stroke
     canvas.drawPath(
       path,
       Paint()
@@ -458,7 +479,6 @@ class _WavePainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // Crisp main spline stroke
     canvas.drawPath(
       path,
       Paint()
@@ -469,7 +489,6 @@ class _WavePainter extends CustomPainter {
     );
   }
 
-  /// Builds a smooth horizontal-tangent cubic spline through [pts].
   Path _smoothPath(List<Offset> pts) {
     final path = Path()..moveTo(pts.first.dx, pts.first.dy);
     for (var i = 0; i < pts.length - 1; i++) {
@@ -486,8 +505,8 @@ class _WavePainter extends CustomPainter {
       old.progress != progress ||
       old.activeIndex != activeIndex ||
       old.showIncome != showIncome ||
-      old.showOutcome != showOutcome ||
+      old.showExpense != showExpense ||
       old.incomePoints != incomePoints ||
-      old.outcomePoints != outcomePoints ||
+      old.expensePoints != expensePoints ||
       old.palette.isDark != palette.isDark;
 }

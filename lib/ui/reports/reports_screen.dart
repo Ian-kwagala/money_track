@@ -28,14 +28,14 @@ enum _TxHistorySpan {
 }
 
 /// The Analytics tab (and `/analytics` route):
-/// - Filter pills (`All`, `Income`, `Outcome`, `Savings`).
-/// - Real-time counting figures (`CountingMoneyText`) that replay whenever
-///   the Analytics tab is clicked or the user switches filter pills.
-/// - Dual-wave spline graph with interactive spotlight & floating pill.
-/// - Income & Outcome summary cards + monthly comparison insight banner.
-/// - Expandable Spend by Category breakdown with per-category details.
-/// - Upgraded Income vs Expense bar chart + Balance Trend chart.
-/// - Transactions History + Saving Plans view under `Savings`.
+/// - Filter pills (`All`, `Income`, `Expense`, `Savings`).
+/// - On load, displays the total money spent in the current year with real-time
+///   counting (`CountingMoneyText`).
+/// - Dual-wave spline graph switchable across `Week`, `Month`, or `6 Months`.
+/// - Tapping or moving along the graph updates the `Total Income` and
+///   `Total Expense` cards to show that month's summary.
+/// - Expandable Spend by Category breakdown, Income vs Expense bar chart,
+///   Balance Trend chart, Transactions History, and Saving Plans.
 class ReportsScreen extends StatefulWidget {
   /// Supplied by [HomeShell] so the real-time counting and graph animations
   /// replay each time the user taps onto the Analytics tab.
@@ -49,7 +49,11 @@ class ReportsScreen extends StatefulWidget {
 
 class _ReportsScreenState extends State<ReportsScreen> {
   AnalyticsFilter _filter = AnalyticsFilter.all;
+  WaveRange _waveRange = WaveRange.sixMonths;
   _TxHistorySpan _txSpan = _TxHistorySpan.month;
+
+  /// Null until the user taps or drags on the wave chart to inspect a month/point.
+  int? _selectedWaveIndex;
 
   /// Incremented whenever the page becomes active or the user changes tabs
   /// or taps Replay, causing numbers and graphs to animate from zero.
@@ -59,19 +63,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
   void didUpdateWidget(covariant ReportsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.isActive && widget.isActive) {
-      setState(() => _motionKey++);
+      setState(() {
+        _selectedWaveIndex = null;
+        _motionKey++;
+      });
     }
   }
 
   void _selectFilter(AnalyticsFilter f) {
-    if (_filter == f) {
-      setState(() => _motionKey++);
-    } else {
-      setState(() {
-        _filter = f;
-        _motionKey++;
-      });
-    }
+    setState(() {
+      _filter = f;
+      _motionKey++;
+    });
+  }
+
+  void _selectWaveRange(WaveRange range) {
+    if (_waveRange == range) return;
+    setState(() {
+      _waveRange = range;
+      _selectedWaveIndex = null;
+      _motionKey++;
+    });
   }
 
   @override
@@ -82,18 +94,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final isDark = vm.settings.darkMode;
     final now = DateTime.now();
 
-    // Total balance across wallets (falls back to net transaction sum).
-    final totalBalance = vm.wallets.isNotEmpty
-        ? vm.wallets.fold<double>(0, (sum, w) => sum + w.currentBalance)
-        : vm.transactions.fold<double>(0, (sum, t) => sum + t.signedAmount);
+    // Yearly totals for initial load ("total money spent in a year").
+    final yearStart = DateTime(now.year, 1, 1);
+    final yearlyIncome = vm.incomeTotal(yearStart, now);
+    final yearlyExpense = vm.spentTotal(yearStart, now);
 
-    // Last 6 months cashflow (oldest first) for the wave and bar charts.
-    final monthly = <MonthlyCashflow>[];
+    // Last 6 months cashflow (oldest first) for the Income vs Expense bar chart.
+    final monthly6m = <MonthlyCashflow>[];
     for (var i = 5; i >= 0; i--) {
       final dt = DateTime(now.year, now.month - i, 1);
       final mStart = DateTime(dt.year, dt.month, 1);
       final mEnd = DateTime(dt.year, dt.month + 1, 0, 23, 59, 59, 999);
-      monthly.add(
+      monthly6m.add(
         MonthlyCashflow(
           month: dt,
           label: _shortMonth(dt.month),
@@ -103,8 +115,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
       );
     }
 
-    final totalIncome6m = monthly.fold<double>(0, (s, m) => s + m.income);
-    final totalOutcome6m = monthly.fold<double>(0, (s, m) => s + m.expense);
+    // Series for the interactive wave graph (`Week`, `Month`, or `6 Months`).
+    final waveSeries = _buildWaveSeries(vm, _waveRange, now, monthly6m);
+
+    // Summary cards default to the full year; once the user taps/drags a
+    // point on the wave chart, they show that point's month summary.
+    final hasSelection = _selectedWaveIndex != null &&
+        _selectedWaveIndex! >= 0 &&
+        _selectedWaveIndex! < waveSeries.length;
+    final selectedPoint = hasSelection ? waveSeries[_selectedWaveIndex!] : null;
+
+    double cardIncome = yearlyIncome;
+    double cardExpense = yearlyExpense;
+    String cardScopeLabel = 'In ${now.year}';
+    String? incomeSubDetail;
+    String? expenseSubDetail;
+
+    if (selectedPoint != null) {
+      final selDt = selectedPoint.month;
+      final selMonthStart = DateTime(selDt.year, selDt.month, 1);
+      final selMonthEnd =
+          DateTime(selDt.year, selDt.month + 1, 0, 23, 59, 59, 999);
+      cardIncome = vm.incomeTotal(selMonthStart, selMonthEnd);
+      cardExpense = vm.spentTotal(selMonthStart, selMonthEnd);
+      cardScopeLabel = _shortMonth(selDt.month);
+
+      // In Week or Month view, also show the tapped day's exact figure under the month total.
+      if (_waveRange != WaveRange.sixMonths) {
+        final dayTag = '${selDt.day} ${_shortMonth(selDt.month)}';
+        incomeSubDetail =
+            '$dayTag: ${MoneyFormat.compact(selectedPoint.income, symbol: symbol)}';
+        expenseSubDetail =
+            '$dayTag: ${MoneyFormat.compact(selectedPoint.expense, symbol: symbol)}';
+      }
+    }
 
     // Month-over-month expense comparison for the lavender insight banner.
     final thisMonthStart = DateTime(now.year, now.month, 1);
@@ -129,17 +173,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
     // Filter recent transactions for Transactions History.
     final historyTxs = _filterHistoryTransactions(vm.transactions, now);
 
-    // Hero label and figure adapt to the active pill (`All`, `Income`, `Outcome`).
+    // Hero figure shows total spent in a year on load (and adapts on Income pill).
     final heroLabel = switch (_filter) {
-      AnalyticsFilter.all => 'Total balance',
-      AnalyticsFilter.income => 'Total income (6 months)',
-      AnalyticsFilter.outcome => 'Total outcome (6 months)',
+      AnalyticsFilter.all => 'Total spent in ${now.year}',
+      AnalyticsFilter.income => 'Total income in ${now.year}',
+      AnalyticsFilter.expense => 'Total spent in ${now.year}',
       AnalyticsFilter.savings => 'Total savings',
     };
     final heroAmount = switch (_filter) {
-      AnalyticsFilter.all => totalBalance,
-      AnalyticsFilter.income => totalIncome6m,
-      AnalyticsFilter.outcome => totalOutcome6m,
+      AnalyticsFilter.all => yearlyExpense,
+      AnalyticsFilter.income => yearlyIncome,
+      AnalyticsFilter.expense => yearlyExpense,
       AnalyticsFilter.savings => 0.0,
     };
 
@@ -152,7 +196,12 @@ class _ReportsScreenState extends State<ReportsScreen> {
           backgroundColor: p.card,
           onRefresh: () async {
             await vm.refreshData();
-            if (mounted) setState(() => _motionKey++);
+            if (mounted) {
+              setState(() {
+                _selectedWaveIndex = null;
+                _motionKey++;
+              });
+            }
           },
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -164,7 +213,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       : 'Analytics',
                   showBack: Navigator.canPop(context),
                   isDarkMode: isDark,
-                  onReplay: () => setState(() => _motionKey++),
+                  onReplay: () => setState(() {
+                    _selectedWaveIndex = null;
+                    _motionKey++;
+                  }),
                   onToggleTheme: () =>
                       vm.updateSettings(vm.settings..darkMode = !isDark),
                   onViewTransactions: () =>
@@ -172,7 +224,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ),
               ),
 
-              // Filter pill strip: All / Income / Outcome / Savings
+              // Filter pill strip: All / Income / Expense / Savings
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
@@ -204,7 +256,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // Hero total balance / income / outcome with live counting
+                            // Hero yearly spent / income figure with live counting
                             Text(
                               heroLabel,
                               style: TextStyle(
@@ -226,24 +278,67 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 color: p.textPrimary,
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
 
-                            // Dual-wave spline chart with motion & spotlight dot
+                            // Wave range selector (`Week`, `Month`, `6 Months`) + reset chip
+                            Row(
+                              children: [
+                                _WaveRangeSelector(
+                                  value: _waveRange,
+                                  palette: p,
+                                  onChanged: _selectWaveRange,
+                                ),
+                                const Spacer(),
+                                if (hasSelection)
+                                  GestureDetector(
+                                    onTap: () => setState(
+                                      () => _selectedWaveIndex = null,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: p.cardElevated,
+                                        borderRadius: BorderRadius.circular(999),
+                                        border: Border.all(color: p.border),
+                                      ),
+                                      child: Text(
+                                        'Show ${now.year}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+
+                            // Dual-wave spline chart with motion & interactive point tap/drag
                             AnalyticsWaveChart(
-                              months: monthly,
+                              months: waveSeries,
                               filter: _filter,
                               symbol: symbol,
                               motionKey: _motionKey,
+                              selectedIndex: _selectedWaveIndex,
+                              onSelectIndex: (idx) =>
+                                  setState(() => _selectedWaveIndex = idx),
                             ),
                             const SizedBox(height: 16),
 
-                            // Side-by-side Total Income & Total Outcome cards
+                            // Side-by-side Total Income & Total Expense cards
+                            // (Yearly by default, or month summary when tapping the chart)
                             Row(
                               children: [
                                 Expanded(
                                   child: _MetricSummaryCard(
-                                    title: 'Total Income',
-                                    amount: totalIncome6m,
+                                    title: 'Total Income · $cardScopeLabel',
+                                    subtitle: incomeSubDetail,
+                                    amount: cardIncome,
                                     symbol: symbol,
                                     motionKey: _motionKey,
                                     icon: Icons.account_balance_wallet_outlined,
@@ -261,19 +356,20 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: _MetricSummaryCard(
-                                    title: 'Total Outcome',
-                                    amount: totalOutcome6m,
+                                    title: 'Total Expense · $cardScopeLabel',
+                                    subtitle: expenseSubDetail,
+                                    amount: cardExpense,
                                     symbol: symbol,
                                     motionKey: _motionKey,
                                     icon: Icons.credit_card_outlined,
                                     badgeColor: p.lavender,
                                     badgeInk: p.lavenderInk,
                                     palette: p,
-                                    selected: _filter == AnalyticsFilter.outcome,
+                                    selected: _filter == AnalyticsFilter.expense,
                                     onTap: () => _selectFilter(
-                                      _filter == AnalyticsFilter.outcome
+                                      _filter == AnalyticsFilter.expense
                                           ? AnalyticsFilter.all
-                                          : AnalyticsFilter.outcome,
+                                          : AnalyticsFilter.expense,
                                     ),
                                   ),
                                 ),
@@ -313,7 +409,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
                             // Upgraded Income vs Expense chart with motion & tooltips
                             IncomeVsExpenseCard(
-                              monthly: monthly,
+                              monthly: monthly6m,
                               symbol: symbol,
                               motionKey: _motionKey,
                             ),
@@ -342,6 +438,53 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
       ),
     );
+  }
+
+  /// Builds the cashflow points for the selected wave range (`Week`, `Month`,
+  /// or `6 Months`).
+  List<MonthlyCashflow> _buildWaveSeries(
+    TrackerViewModel vm,
+    WaveRange range,
+    DateTime now,
+    List<MonthlyCashflow> monthly6m,
+  ) {
+    final today = DateTime(now.year, now.month, now.day);
+    switch (range) {
+      case WaveRange.week:
+        return [
+          for (var i = 6; i >= 0; i--)
+            () {
+              final d = today.subtract(Duration(days: i));
+              final start = DateTime(d.year, d.month, d.day);
+              final end =
+                  i == 0 ? now : DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+              return MonthlyCashflow(
+                month: d,
+                label: _shortWeekday(d.weekday),
+                income: vm.incomeTotal(start, end),
+                expense: vm.spentTotal(start, end),
+              );
+            }(),
+        ];
+      case WaveRange.month:
+        return [
+          for (var i = 29; i >= 0; i--)
+            () {
+              final d = today.subtract(Duration(days: i));
+              final start = DateTime(d.year, d.month, d.day);
+              final end =
+                  i == 0 ? now : DateTime(d.year, d.month, d.day, 23, 59, 59, 999);
+              return MonthlyCashflow(
+                month: d,
+                label: '${d.day} ${_shortMonth(d.month)}',
+                income: vm.incomeTotal(start, end),
+                expense: vm.spentTotal(start, end),
+              );
+            }(),
+        ];
+      case WaveRange.sixMonths:
+        return monthly6m;
+    }
   }
 
   List<CategoryDetailData> _buildCategoryDetails({
@@ -407,7 +550,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       if (_filter == AnalyticsFilter.income && tx.type != TxType.income) {
         return false;
       }
-      if (_filter == AnalyticsFilter.outcome && tx.type != TxType.expense) {
+      if (_filter == AnalyticsFilter.expense && tx.type != TxType.expense) {
         return false;
       }
       switch (_txSpan) {
@@ -423,6 +566,10 @@ class _ReportsScreenState extends State<ReportsScreen> {
     }).take(10).toList();
   }
 
+  String _shortWeekday(int weekday) => const [
+        'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
+      ][weekday - 1];
+
   String _shortMonth(int m) => const [
         'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
         'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
@@ -432,6 +579,57 @@ class _ReportsScreenState extends State<ReportsScreen> {
         'January', 'February', 'March', 'April', 'May', 'June',
         'July', 'August', 'September', 'October', 'November', 'December',
       ][m - 1];
+}
+
+class _WaveRangeSelector extends StatelessWidget {
+  final WaveRange value;
+  final AnalyticsPalette palette;
+  final ValueChanged<WaveRange> onChanged;
+
+  const _WaveRangeSelector({
+    required this.value,
+    required this.palette,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: p.cardElevated,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final r in WaveRange.values)
+            InkWell(
+              onTap: () => onChanged(r),
+              borderRadius: BorderRadius.circular(999),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                decoration: BoxDecoration(
+                  color: r == value ? p.lime : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  r.label,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: r == value ? p.limeInk : p.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _FilterPill extends StatelessWidget {
@@ -484,6 +682,7 @@ class _FilterPill extends StatelessWidget {
 
 class _MetricSummaryCard extends StatelessWidget {
   final String title;
+  final String? subtitle;
   final double amount;
   final String symbol;
   final int motionKey;
@@ -496,6 +695,7 @@ class _MetricSummaryCard extends StatelessWidget {
 
   const _MetricSummaryCard({
     required this.title,
+    this.subtitle,
     required this.amount,
     required this.symbol,
     required this.motionKey,
@@ -555,12 +755,27 @@ class _MetricSummaryCard extends StatelessWidget {
               const SizedBox(height: 4),
               Text(
                 title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
                   color: palette.textSecondary,
                 ),
               ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -828,23 +1043,25 @@ class _HistoryTxRow extends StatelessWidget {
     final cat = vm.categoryById(tx.categoryId);
     final wallet = vm.walletById(tx.walletId);
     final isTransfer = tx.type == TxType.transfer;
-    final isIncome = tx.type == TxType.income || (tx.isOneSided && tx.isOneSidedIn);
+    final isIncome =
+        tx.type == TxType.income || (tx.isOneSided && tx.isOneSidedIn);
 
     final title = tx.isOneSided
-        ? (tx.note.isNotEmpty ? tx.note : (tx.isOneSidedIn ? 'Money in' : 'Money out'))
+        ? (tx.note.isNotEmpty
+            ? tx.note
+            : (tx.isOneSidedIn ? 'Money in' : 'Money out'))
         : isTransfer
             ? '${wallet.name} → ${vm.walletById(tx.toWalletId ?? tx.walletId).name}'
             : (tx.note.isNotEmpty
                 ? tx.note
-                : (cat?.name ?? (tx.type == TxType.income ? 'Income' : 'Expense')));
+                : (cat?.name ??
+                    (tx.type == TxType.income ? 'Income' : 'Expense')));
 
     final avatarColor = cat != null
         ? Color(cat.color)
         : (isIncome ? p.lime : p.lavender);
 
-    final sign = isTransfer
-        ? ''
-        : (isIncome ? '+' : '-');
+    final sign = isTransfer ? '' : (isIncome ? '+' : '-');
     final amountColor = isTransfer
         ? p.textSecondary
         : (isIncome
