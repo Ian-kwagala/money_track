@@ -53,15 +53,16 @@ class TransactionTile extends StatelessWidget {
           : (tx.type == TxType.income ? AppColors.income : AppTheme.primary);
     }
 
-    // Money in is green with "+"; money out uses the normal text colour with
-    // "-"; transfers between the user's own wallets are neutral and unsigned.
-    final amountColor = tx.isOneSided
-        ? (tx.isOneSidedIn ? AppColors.income : Theme.of(context).colorScheme.onSurface)
-        : switch (tx.type) {
-            TxType.income => AppColors.income,
-            TxType.expense => Theme.of(context).colorScheme.onSurface,
-            TxType.transfer => Theme.of(context).colorScheme.onSurfaceVariant,
-          };
+    // Money in is green with "+"; money out is red with "-"; transfers between
+    // the user's own wallets are neutral and unsigned.
+    final isIncoming = tx.isOneSided ? tx.isOneSidedIn : tx.type == TxType.income;
+    final isOutgoing = tx.isOneSided ? !tx.isOneSidedIn : tx.type == TxType.expense;
+
+    final amountColor = isIncoming
+        ? AppColors.income
+        : isOutgoing
+            ? AppColors.danger
+            : Theme.of(context).colorScheme.onSurfaceVariant;
     final amountSign = tx.isOneSided
         ? (tx.isOneSidedIn ? '+' : '-')
         : switch (tx.type) {
@@ -69,6 +70,22 @@ class TransactionTile extends StatelessWidget {
             TxType.expense => '-',
             TxType.transfer => '',
           };
+    final kindLabel = isIncoming
+        ? 'Income'
+        : isOutgoing
+            ? 'Expense'
+            : 'Transfer';
+    final kindIcon = isIncoming
+        ? Icons.call_received
+        : isOutgoing
+            ? Icons.call_made
+            : Icons.swap_horiz;
+    final kindBg = (isIncoming
+            ? AppColors.income
+            : isOutgoing
+                ? AppColors.danger
+                : Theme.of(context).colorScheme.onSurfaceVariant)
+        .withValues(alpha: 0.12);
 
     return InkWell(
       onTap: onTap ??
@@ -144,16 +161,45 @@ class TransactionTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              '$amountSign${MoneyFormat.money(
-                tx.amount,
-                symbol: vm.settings.currencySymbol,
-              )}',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: amountColor,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$amountSign${MoneyFormat.money(
+                    tx.amount,
+                    symbol: vm.settings.currencySymbol,
+                  )}',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: amountColor,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: kindBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(kindIcon, size: 11, color: amountColor),
+                      const SizedBox(width: 3),
+                      Text(
+                        kindLabel,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: amountColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             // Quick Edit / Delete menu for ordinary transactions so users can
             // edit or remove an entry right from the list without guessing.

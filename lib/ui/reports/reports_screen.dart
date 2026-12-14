@@ -1045,9 +1045,10 @@ class _HistoryTxRow extends StatelessWidget {
     final p = palette;
     final cat = vm.categoryById(tx.categoryId);
     final wallet = vm.walletById(tx.walletId);
-    final isTransfer = tx.type == TxType.transfer;
+    final isTransfer = tx.type == TxType.transfer && !tx.isOneSided;
     final isIncome =
         tx.type == TxType.income || (tx.isOneSided && tx.isOneSidedIn);
+    final isExpense = !isTransfer && !isIncome;
 
     final title = tx.isOneSided
         ? (tx.note.isNotEmpty
@@ -1068,8 +1069,18 @@ class _HistoryTxRow extends StatelessWidget {
     final amountColor = isTransfer
         ? p.textSecondary
         : (isIncome
-            ? (p.isDark ? p.lime : AppColors.success)
-            : p.textPrimary);
+            ? (p.isDark ? p.lime : AppColors.income)
+            : (p.isDark ? p.coral : AppColors.danger));
+    final kindLabel = isTransfer
+        ? 'Transfer'
+        : (isIncome ? 'Income' : 'Expense');
+    final kindIcon = isTransfer
+        ? Icons.swap_horiz
+        : (isIncome ? Icons.call_received : Icons.call_made);
+    final kindBg = (isExpense || isIncome
+            ? amountColor
+            : p.textSecondary)
+        .withValues(alpha: 0.13);
 
     return InkWell(
       onTap: tx.isOneSided
@@ -1115,13 +1126,45 @@ class _HistoryTxRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              '$sign${MoneyFormat.money(tx.amount, symbol: symbol)}',
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w700,
-                color: amountColor,
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$sign${MoneyFormat.money(tx.amount, symbol: symbol)}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: amountColor,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kindBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(kindIcon, size: 11, color: amountColor),
+                      const SizedBox(width: 3),
+                      Text(
+                        kindLabel,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: amountColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
